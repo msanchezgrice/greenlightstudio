@@ -1,7 +1,7 @@
 "use client";
 
 import { FormEvent, useState } from "react";
-import { track } from "@vercel/analytics";
+import { trackClientEvent } from "@/lib/client-analytics";
 
 type WaitlistFormProps = {
   buttonLabel?: string;
@@ -53,7 +53,7 @@ export function WaitlistForm({
 
     setBusy(true);
     setError(null);
-    track("lead_capture_submitted", { source, has_project_id: Boolean(projectId) });
+    trackClientEvent("lead_capture_submitted", { source, has_project_id: Boolean(projectId) });
 
     try {
       const res = await fetch("/api/waitlist", {
@@ -74,11 +74,11 @@ export function WaitlistForm({
 
       setSubmitted(true);
       setEmail("");
-      track("lead_capture_succeeded", { source, has_project_id: Boolean(projectId) });
+      trackClientEvent("lead_capture_succeeded", { source, has_project_id: Boolean(projectId) });
       onSubmitted?.(trimmed);
     } catch (submitError) {
       setError(submitError instanceof Error ? submitError.message : "Waitlist submit failed.");
-      track("lead_capture_failed", { source, has_project_id: Boolean(projectId) });
+      trackClientEvent("lead_capture_failed", { source, has_project_id: Boolean(projectId) });
     } finally {
       setBusy(false);
     }

@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { track } from "@vercel/analytics";
+import { trackClientEvent } from "@/lib/client-analytics";
 import styles from "@/app/landing.module.css";
 import { TrackedLinkButton } from "@/components/tracked-link-button";
 
@@ -74,7 +74,7 @@ export function LandingProofSection() {
             className={`${styles.showcaseTab} ${entry.id === activeCase.id ? styles.showcaseTabActive : ""}`}
             onClick={() => {
               setActiveId(entry.id);
-              track("landing_proof_case_selected", { case_id: entry.id });
+              trackClientEvent("landing_proof_case_selected", { case_id: entry.id });
             }}
           >
             {entry.label}
