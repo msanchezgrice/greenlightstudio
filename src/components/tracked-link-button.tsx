@@ -2,7 +2,7 @@
 
 import type { ReactNode } from "react";
 import Link from "next/link";
-import { track } from "@vercel/analytics";
+import { trackClientEvent } from "@/lib/client-analytics";
 
 type TrackedLinkButtonProps = {
   href: string;
@@ -30,7 +30,7 @@ export function TrackedLinkButton({
       data-testid={testId}
       data-agent-action={agentAction}
       onClick={() => {
-        track(eventName, eventProps);
+        trackClientEvent(eventName, eventProps);
       }}
     >
       {children}

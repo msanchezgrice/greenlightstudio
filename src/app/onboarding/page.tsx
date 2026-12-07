@@ -1,7 +1,22 @@
+import type { Metadata } from "next";
 import { Suspense } from "react";
 import Link from "next/link";
 import { auth } from "@clerk/nextjs/server";
 import { OnboardingWizard } from "@/components/onboarding-wizard";
+
+export const metadata: Metadata = {
+  title: "Founder Preview",
+  description:
+    "Enter a one-line startup idea, domain, or repository to preview risks, discovery signals, and next steps with no account required.",
+  alternates: { canonical: "/onboarding" },
+  openGraph: {
+    title: "Founder Preview | Startup Machine",
+    description:
+      "Preview risks, domain discovery signals, and your initial go/no-go read before signing up.",
+    url: "/onboarding",
+    images: ["/og-image.png"],
+  },
+};
 
 export default async function OnboardingPage() {
   const authEnabled = Boolean(process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY && process.env.CLERK_SECRET_KEY);
@@ -52,6 +67,7 @@ export default async function OnboardingPage() {
       </nav>
 
       <main className="onboarding-page">
+        <h1 className="sr-only">Startup Machine Founder Preview</h1>
         <header className="onboard-header">
           <div className="logo">▲ Startup Machine</div>
           <span className="badge">FOUNDER PREVIEW</span>

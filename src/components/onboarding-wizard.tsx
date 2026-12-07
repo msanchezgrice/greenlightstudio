@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { track } from "@vercel/analytics";
+import { trackClientEvent } from "@/lib/client-analytics";
 import { useSearchParams } from "next/navigation";
 import { onboardingSchema, scanResultSchema, type ScanResult } from "@/types/domain";
 import { createBrowserSupabase } from "@/lib/supabase-browser";
@@ -261,7 +261,7 @@ export function OnboardingWizard({ authEnabled, initialSignedIn }: OnboardingWiz
   const signUpHref = "/sign-up?redirect_url=/onboarding";
 
   useEffect(() => {
-    track("onboarding_opened", { auth_enabled: authEnabled, signed_in: initialSignedIn });
+    trackClientEvent("onboarding_opened", { auth_enabled: authEnabled, signed_in: initialSignedIn });
   }, [authEnabled, initialSignedIn]);
 
   useEffect(() => {
@@ -753,7 +753,7 @@ export function OnboardingWizard({ authEnabled, initialSignedIn }: OnboardingWiz
 
     const domain = primaryDomain;
     const repoUrl = normalizeRepo(form.repo_url);
-    track("onboarding_preview_requested", {
+    trackClientEvent("onboarding_preview_requested", {
       intake_mode: intakeMode,
       has_domain: Boolean(domain),
       has_repo: Boolean(repoUrl),
@@ -808,7 +808,7 @@ export function OnboardingWizard({ authEnabled, initialSignedIn }: OnboardingWiz
           idea_description: prev.idea_description.trim() ? prev.idea_description : inferredDescription,
         };
       });
-      track("onboarding_scan_completed", {
+      trackClientEvent("onboarding_scan_completed", {
         intake_mode: intakeMode,
         cache_hit: Boolean(json.cache_hit),
         domain_status: parsed.dns ?? "none",
@@ -826,7 +826,7 @@ export function OnboardingWizard({ authEnabled, initialSignedIn }: OnboardingWiz
       if (nonce !== scanNonce.current) return;
       setError(err instanceof Error ? err.message : "Scan failed");
       setStep("error");
-      track("onboarding_scan_failed", {
+      trackClientEvent("onboarding_scan_failed", {
         intake_mode: intakeMode,
         has_domain: Boolean(domain),
         has_repo: Boolean(repoUrl),
@@ -891,7 +891,7 @@ export function OnboardingWizard({ authEnabled, initialSignedIn }: OnboardingWiz
     setLaunchProgress([]);
     setLaunchElapsed(0);
     setLaunchStartedAt(Date.now());
-    track("onboarding_launch_requested", {
+    trackClientEvent("onboarding_launch_requested", {
       intake_mode: intakeMode,
       has_scan_results: Boolean(form.scan_results),
       signed_in: isSignedIn,
@@ -943,13 +943,13 @@ export function OnboardingWizard({ authEnabled, initialSignedIn }: OnboardingWiz
       setLaunchPolling(true);
       setStep("launched");
       setBusy(false);
-      track("onboarding_launch_started", {
+      trackClientEvent("onboarding_launch_started", {
         project_count: createdIds.length,
       });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Launch failed");
       setLaunchPolling(false);
-      track("onboarding_launch_failed", {
+      trackClientEvent("onboarding_launch_failed", {
         intake_mode: intakeMode,
       });
     } finally {
@@ -962,14 +962,14 @@ export function OnboardingWizard({ authEnabled, initialSignedIn }: OnboardingWiz
     if (nextMode !== "idea") {
       setAdvancedOpen(true);
     }
-    track("onboarding_path_selected", { intake_mode: nextMode });
+    trackClientEvent("onboarding_path_selected", { intake_mode: nextMode });
   }
 
   function skipToPreview() {
     if (!ensureDomainRepoShapeIsValid()) return;
     setForm((prev) => seedStrategicContextFromIdea(prev));
     setStep("results");
-    track("onboarding_scan_skipped", {
+    trackClientEvent("onboarding_scan_skipped", {
       intake_mode: intakeMode,
       has_domain: Boolean(primaryDomain),
       has_repo: Boolean(form.repo_url.trim()),
@@ -1518,14 +1518,21 @@ export function OnboardingWizard({ authEnabled, initialSignedIn }: OnboardingWiz
             </div>
           ) : null}
 
-          {scan?.error && <p className="field-note">Partial scan note: {scan.error}</p>}
+          {scan?.error && (
+            <p className="field-note">
+              Partial scan note:{" "}
+              {scan.error.includes("Competitor scan failed")
+                ? "Competitor auto-lookup was temporarily unavailable; domain discovery still completed."
+                : scan.error}
+            </p>
+          )}
 
           <div className="button-row">
             <button
               className="mock-btn primary"
               onClick={() => {
                 if (!ensureStrategicContextIsValid()) return;
-                track("onboarding_confirm_reached", {
+                trackClientEvent("onboarding_confirm_reached", {
                   intake_mode: intakeMode,
                   recommendation: previewRecommendationLabel(previewBrief.recommendation),
                 });
@@ -1665,14 +1672,14 @@ export function OnboardingWizard({ authEnabled, initialSignedIn }: OnboardingWiz
                   <a
                     href={signUpHref}
                     className="mock-btn primary"
-                    onClick={() => track("onboarding_signup_clicked", { placement: "confirm" })}
+                    onClick={() => trackClientEvent("onboarding_signup_clicked", { placement: "confirm" })}
                   >
                     Create account to save & launch
                   </a>
                   <a
                     href={signInHref}
                     className="mock-btn secondary"
-                    onClick={() => track("onboarding_signin_clicked", { placement: "confirm" })}
+                    onClick={() => trackClientEvent("onboarding_signin_clicked", { placement: "confirm" })}
                   >
                     I already have an account
                   </a>

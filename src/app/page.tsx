@@ -5,12 +5,33 @@ import { WaitlistForm } from "@/components/waitlist-form";
 import { LandingProofSection } from "@/components/landing-proof-section";
 import { TrackedLinkButton } from "@/components/tracked-link-button";
 
+const softwareApplicationSchema = {
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  name: "Startup Machine",
+  applicationCategory: "BusinessApplication",
+  operatingSystem: "Web",
+  url: "https://startupmachine.ai",
+  description:
+    "AI startup builder that turns a one-line idea, domain, or repository into a decision-ready founder brief with competitor analysis, market sizing, and pitch deck.",
+  offers: {
+    "@type": "Offer",
+    price: "0",
+    priceCurrency: "USD",
+    description: "Free no-account instant founder brief preview",
+  },
+};
+
 export default async function Home() {
   const authEnabled = Boolean(process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY && process.env.CLERK_SECRET_KEY);
   const userId = authEnabled ? (await auth()).userId : null;
 
   return (
     <main className={styles.page}>
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(softwareApplicationSchema).replace(/</g, "\\u003c") }}
+      />
       <nav className={styles.nav} aria-label="Primary" data-agent-nav="primary">
         <div className={styles.navInner}>
           <div className={styles.navLogo}>▲ Startup Machine</div>
@@ -359,6 +380,14 @@ export default async function Home() {
         Startup Machine · Built with Claude Agent SDK · Feb 2026
         <br />
         <Link href="/resources" className={styles.footerLink}>Founder Resources</Link>
+        <span aria-hidden="true"> · </span>
+        <Link href="/about" className={styles.footerLink}>About</Link>
+        <span aria-hidden="true"> · </span>
+        <Link href="/contact" className={styles.footerLink}>Contact</Link>
+        <span aria-hidden="true"> · </span>
+        <Link href="/privacy" className={styles.footerLink}>Privacy</Link>
+        <span aria-hidden="true"> · </span>
+        <Link href="/terms" className={styles.footerLink}>Terms</Link>
         <span aria-hidden="true"> · </span>
         <a href="/llms.txt" className={styles.footerLink} data-testid="footer-llms-txt">llms.txt</a>
         <span aria-hidden="true"> · </span>

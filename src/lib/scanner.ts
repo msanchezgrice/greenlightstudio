@@ -1,4 +1,5 @@
-import { resolveAny } from "node:dns/promises";
+import { lookup, resolveAny } from "node:dns/promises";
+import { isIP } from "node:net";
 import Anthropic from "@anthropic-ai/sdk";
 import { competitorSchema, repoSummarySchema, scanResultSchema, type RepoSummary, type ScanResult } from "@/types/domain";
 
@@ -42,8 +43,89 @@ function toHost(url: string) {
 
 function normalizeDomain(domain: string | null | undefined) {
   if (!domain) return null;
-  const normalized = stripProtocol(domain);
-  return normalized || null;
+  const stripped = stripProtocol(domain).split("/")[0]?.split("?")[0]?.split("#")[0]?.trim().toLowerCase() ?? "";
+  return stripped || null;
+}
+
+const BLOCKED_DOMAIN_SUFFIXES = [".localhost", ".local", ".internal", ".home.arpa", ".localdomain"];
+
+export function isPrivateIpAddress(rawIp: string): boolean {
+  const ip = rawIp.trim().toLowerCase().replace(/^\[|\]$/g, "").split("%")[0] ?? "";
+  const version = isIP(ip);
+  if (version === 4) {
+    const parts = ip.split(".").map(Number);
+    if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return true;
+    const [a, b, c] = parts;
+    if (a === 0 || a === 10 || a === 127) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 0 && (c === 0 || c === 2)) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 198 && (b === 18 || b === 19)) return true;
+    if (a === 198 && b === 51 && c === 100) return true;
+    if (a === 203 && b === 0 && c === 113) return true;
+    if (a >= 224) return true;
+    return false;
+  }
+  if (version === 6) {
+    if (ip === "::" || ip === "::1") return true;
+    if (ip.startsWith("::ffff:")) {
+      const v4Part = ip.slice(7);
+      if (isIP(v4Part) === 4) return isPrivateIpAddress(v4Part);
+      const hexGroups = v4Part.split(":");
+      if (hexGroups.length === 2) {
+        const hi = Number.parseInt(hexGroups[0], 16);
+        const lo = Number.parseInt(hexGroups[1], 16);
+        if (Number.isFinite(hi) && Number.isFinite(lo)) {
+          const v4 = `${(hi >> 8) & 255}.${hi & 255}.${(lo >> 8) & 255}.${lo & 255}`;
+          return isPrivateIpAddress(v4);
+        }
+      }
+      return true;
+    }
+    const firstGroup = ip.split(":")[0] || "0";
+    const firstWord = Number.parseInt(firstGroup, 16);
+    if (!Number.isFinite(firstWord)) return true;
+    if ((firstWord & 0xfe00) === 0xfc00) return true; // fc00::/7 unique local
+    if ((firstWord & 0xffc0) === 0xfe80) return true; // fe80::/10 link-local
+    if ((firstWord & 0xff00) === 0xff00) return true; // ff00::/8 multicast
+    return false;
+  }
+  return true;
+}
+
+export function isSafeExternalHostname(rawHost: string): boolean {
+  const host = rawHost.trim().toLowerCase().replace(/\.$/, "");
+  if (!host || host.length > 253) return false;
+  if (/[\s@:/\\?#\[\]]/.test(host)) return false;
+  if (isIP(host) !== 0) return false;
+  if (host === "localhost" || BLOCKED_DOMAIN_SUFFIXES.some((suffix) => host.endsWith(suffix))) {
+    return false;
+  }
+  if (!host.includes(".")) return false;
+  return /^([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i.test(host);
+}
+
+async function assertSafeExternalUrl(rawUrl: string): Promise<URL> {
+  const parsed = new URL(rawUrl);
+  if (!["http:", "https:"].includes(parsed.protocol)) {
+    throw new Error("Unsupported protocol");
+  }
+  if (parsed.username || parsed.password) {
+    throw new Error("Credentials in URL are not allowed");
+  }
+  if (parsed.port && parsed.port !== "80" && parsed.port !== "443") {
+    throw new Error("Custom ports are not allowed");
+  }
+  if (!isSafeExternalHostname(parsed.hostname)) {
+    throw new Error("Blocked non-public hostname");
+  }
+  const resolved = await lookup(parsed.hostname, { all: true });
+  if (!resolved.length || resolved.some((entry) => isPrivateIpAddress(entry.address))) {
+    throw new Error("Domain resolved to a non-public IP address");
+  }
+  return parsed;
 }
 
 function classifyContent(html: string): "site" | "parked" | "none" {
@@ -171,6 +253,38 @@ function isHtmlLikePayload(response: Response, text: string) {
   return snippet.includes("<html") || snippet.includes("<!doctype html");
 }
 
+async function fetchSafeDomainText(url: string, timeoutMs: number) {
+  let currentUrl = url;
+  for (let hop = 0; hop < 5; hop += 1) {
+    const safeUrl = await assertSafeExternalUrl(currentUrl);
+    const headers = new Headers(DOMAIN_FETCH_HEADERS);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    let response: Response;
+    try {
+      response = await fetch(safeUrl.toString(), {
+        method: "GET",
+        redirect: "manual",
+        headers,
+        signal: controller.signal,
+      });
+      if (response.status >= 300 && response.status < 400) {
+        const location = response.headers.get("location");
+        if (!location) {
+          throw new Error(`Redirect (${response.status}) missing Location header`);
+        }
+        currentUrl = new URL(location, safeUrl).toString();
+        continue;
+      }
+      const text = await response.text();
+      return { response, text };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  throw new Error("Too many redirects");
+}
+
 async function fetchDomainPage(domain: string, timeoutMs: number) {
   const candidates = buildDomainFetchCandidates(domain);
   const attemptErrors: string[] = [];
@@ -178,7 +292,7 @@ async function fetchDomainPage(domain: string, timeoutMs: number) {
   for (let round = 0; round < DOMAIN_FETCH_RETRY_ROUNDS; round += 1) {
     for (const candidate of candidates) {
       try {
-        const { response, text } = await fetchText(candidate, timeoutMs);
+        const { response, text } = await fetchSafeDomainText(candidate, timeoutMs);
         if (!text.trim()) {
           attemptErrors.push(`${candidate} => empty response (${response.status})`);
           continue;
@@ -599,6 +713,20 @@ export async function scanDomain(input: ScanInput): Promise<ScanResult> {
   const errors: string[] = [];
 
   if (domain) {
+    if (!isSafeExternalHostname(domain)) {
+      return scanResultSchema.parse({
+        domain,
+        dns: "none",
+        http_status: null,
+        tech_stack: null,
+        meta: null,
+        existing_content: "none",
+        repo_summary: null,
+        competitors_found: [],
+        error: "Domain scan failed: Invalid or private domain cannot be scanned",
+      });
+    }
+
     let hasDnsRecord = false;
     try {
       const records = await resolveAny(domain);
@@ -654,7 +782,8 @@ export async function scanDomain(input: ScanInput): Promise<ScanResult> {
   try {
     competitorsFound = await findCompetitors(competitorQuery, domain, competitorFallbackQueries);
   } catch (error) {
-    errors.push(error instanceof Error ? `Competitor scan failed: ${error.message}` : "Competitor scan failed");
+    console.error("[scanner] search competitor lookup failed:", error);
+    errors.push("Competitor scan failed: temporary discovery issue");
   }
   if (competitorsFound.length === 0) {
     try {
@@ -665,7 +794,10 @@ export async function scanDomain(input: ScanInput): Promise<ScanResult> {
         description: meta?.desc ?? null,
       });
     } catch (error) {
-      errors.push(error instanceof Error ? `Competitor scan failed: ${error.message}` : "Competitor scan failed");
+      console.error("[scanner] LLM competitor lookup failed:", error);
+      if (!errors.some((entry) => entry.includes("Competitor scan failed"))) {
+        errors.push("Competitor scan failed: temporary discovery issue");
+      }
     }
   }
 
