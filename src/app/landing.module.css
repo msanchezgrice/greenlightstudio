@@ -747,24 +747,27 @@
 
 @media (max-width: 768px) {
   .navInner {
-    padding: 12px 16px;
-    gap: 12px;
+    padding: 10px 14px;
+    gap: 10px;
   }
 
   .navLogo {
-    font-size: 15px;
+    font-size: 14px;
+    white-space: nowrap;
+    flex-shrink: 0;
   }
 
   .navLinks {
-    gap: 12px;
+    gap: 10px;
     font-size: 12px;
     flex-wrap: wrap;
     justify-content: flex-end;
   }
 
   .navCta {
-    padding: 6px 12px;
+    padding: 6px 10px;
     font-size: 12px;
+    white-space: nowrap;
   }
 
   .hero {

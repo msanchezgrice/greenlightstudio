@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { auth } from "@clerk/nextjs/server";
 import styles from "./landing.module.css";
+import { PageViewTracker } from "@/components/analytics/page-view-tracker";
 import { WaitlistForm } from "@/components/waitlist-form";
 import { LandingProofSection } from "@/components/landing-proof-section";
 import { TrackedLinkButton } from "@/components/tracked-link-button";
@@ -28,6 +29,7 @@ export default async function Home() {
 
   return (
     <main className={styles.page}>
+      <PageViewTracker eventName="landing_page_viewed" />
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(softwareApplicationSchema).replace(/</g, "\\u003c") }}
@@ -359,8 +361,9 @@ export default async function Home() {
         <div className={styles.ctaSub}>Get the sample brief now, or jump straight into a live preview with no account required.</div>
         <WaitlistForm
           source="landing_sample_brief"
+          intentGoal="sample_brief"
           buttonLabel="Email Me A Sample Brief"
-          successMessage="You’re in. We saved your sample brief request."
+          successMessage="Sent! Check your inbox for your sample founder brief."
         />
         <div className={styles.ctaLinks}>
           <TrackedLinkButton

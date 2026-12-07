@@ -1,6 +1,8 @@
 import posthog from "posthog-js";
 
-const token = process.env.NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN?.trim();
+const token =
+  process.env.NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN?.trim() ||
+  process.env.NEXT_PUBLIC_POSTHOG_KEY?.trim();
 
 if (token) {
   posthog.init(token, {

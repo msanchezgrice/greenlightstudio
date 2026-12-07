@@ -403,3 +403,229 @@ export function nudgeNoSignoffsEmail(input: {
 
   return { subject, html: wrap(subject, `${input.projectName} is ready for the next phase`, body) };
 }
+
+// ---------------------------------------------------------------------------
+// Startup Machine onboarding & sample brief funnel emails
+// ---------------------------------------------------------------------------
+
+function wrapStartupMachine(title: string, preheader: string, body: string) {
+  return `<!DOCTYPE html>
+<html lang="en" xmlns="http://www.w3.org/1999/xhtml">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width,initial-scale=1"/>
+  <meta name="color-scheme" content="dark"/>
+  <meta name="supported-color-schemes" content="dark"/>
+  <title>${esc(title)}</title>
+  <!--[if mso]><style>table,td{font-family:Arial,sans-serif!important}</style><![endif]-->
+</head>
+<body style="margin:0;padding:0;background:#070B14;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif">
+  <span style="display:none;max-height:0;overflow:hidden">${esc(preheader)}&#8199;&#65279;&#847; &#8199;&#65279;&#847;</span>
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#070B14">
+    <tr><td align="center" style="padding:32px 16px">
+      <table role="presentation" width="600" cellpadding="0" cellspacing="0" style="max-width:600px;width:100%">
+        <tr><td style="padding:24px 32px 18px;text-align:center">
+          <span style="font-size:19px;font-weight:800;color:#22C55E;letter-spacing:-0.3px">&#9650; Startup Machine</span>
+        </td></tr>
+        <tr><td style="background:#0F172A;border:1px solid #1E293B;border-radius:14px;padding:34px 30px">
+          ${body}
+        </td></tr>
+        <tr><td style="padding:22px 32px;text-align:center;color:#64748B;font-size:12px;line-height:1.6">
+          Startup Machine &mdash; Instant founder briefs &amp; validation signals<br/>
+          <a href="https://startupmachine.ai" style="color:#94A3B8;text-decoration:none">startupmachine.ai</a>
+        </td></tr>
+      </table>
+    </td></tr>
+  </table>
+</body>
+</html>`;
+}
+
+export function sampleFounderBriefEmail(input: { baseUrl: string }) {
+  const onboardingUrl = `${input.baseUrl}/onboarding?new=1&utm_source=lifecycle_email&utm_medium=email&utm_campaign=sample_brief`;
+  const subject = "Your Sample Founder Brief — Startup Machine";
+  const body = [
+    heading("Sample Founder Brief: Vendor Security Evidence Copilot"),
+    paragraph(
+      "Here is an example of the decision-ready founder brief Startup Machine generates from a single sentence, domain, or repository.",
+    ),
+    `<table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="margin:0 0 20px">
+      <tr>
+        <td width="50%" style="padding:12px;background:#070B14;border:1px solid #1E293B;border-radius:8px">
+          <span style="display:block;font-size:11px;text-transform:uppercase;letter-spacing:0.5px;color:#64748B;margin-bottom:4px">Confidence</span>
+          <span style="font-size:26px;font-weight:800;color:#F1F5F9">71<span style="font-size:14px;color:#64748B">/100</span></span>
+        </td>
+        <td width="12"></td>
+        <td width="50%" style="padding:12px;background:#070B14;border:1px solid #1E293B;border-radius:8px">
+          <span style="display:block;font-size:11px;text-transform:uppercase;letter-spacing:0.5px;color:#64748B;margin-bottom:4px">Recommendation</span>
+          <span style="font-size:19px;font-weight:700;color:#F59E0B">Revise Wedge</span>
+        </td>
+      </tr>
+    </table>`,
+    `<div style="margin:0 0 18px;padding:16px;background:#070B14;border:1px solid #1E293B;border-radius:10px">
+      <div style="font-size:11px;text-transform:uppercase;letter-spacing:0.5px;color:#22C55E;margin-bottom:6px">Executive Verdict</div>
+      <div style="font-size:15px;font-weight:700;color:#F8FAFC;margin-bottom:8px">Sharp pain point, but narrow the wedge before building broad GRC automation.</div>
+      <div style="font-size:13px;line-height:1.55;color:#94A3B8">
+        <strong style="color:#E2E8F0">Key risk:</strong> Vanta, Drata, and Secureframe crowd general compliance searches.<br/>
+        <strong style="color:#E2E8F0">Top upside:</strong> Position around rapid questionnaire turnaround for lean 10&ndash;50 person B2B SaaS teams.<br/>
+        <strong style="color:#E2E8F0">Market wedge:</strong> TAM $14.2B (Compliance Automation) &middot; Initial SOM $18M (Series Seed&ndash;A B2B SaaS).
+      </div>
+    </div>`,
+    paragraph("Want a custom brief for your own idea, domain, or GitHub repo? Run the 60-second onboarding preview now."),
+    btn("Generate My Custom Brief →", onboardingUrl),
+  ].join("");
+
+  return {
+    subject,
+    html: wrapStartupMachine(subject, "Example brief: 71/100 Revise Wedge + market & competitor teardown", body),
+  };
+}
+
+export function onboardingBriefEmail(input: {
+  baseUrl: string;
+  projectTitle: string;
+  intentLabel: string;
+  timelineLabel?: string | null;
+  intakeMode: string;
+  ideaSummary?: string | null;
+  domain?: string | null;
+  repoUrl?: string | null;
+  targetDemo?: string | null;
+  recommendation: string;
+  confidence: number;
+  summary: string;
+  keyRisk: string;
+  topOpportunity: string;
+  nextStep: string;
+  competitors?: Array<{ name: string; url?: string; snippet?: string }>;
+}) {
+  const onboardingUrl = `${input.baseUrl}/onboarding?utm_source=lifecycle_email&utm_medium=email&utm_campaign=onboarding_brief`;
+  const recColor =
+    input.recommendation.toLowerCase() === "greenlight"
+      ? "#22C55E"
+      : input.recommendation.toLowerCase() === "revise"
+        ? "#F59E0B"
+        : "#94A3B8";
+  const subject = `Your Founder Brief: ${input.projectTitle.slice(0, 60)} (${input.recommendation} · ${input.confidence})`;
+
+  const contextLines = [
+    `<li><strong style="color:#E2E8F0">Goal:</strong> ${esc(input.intentLabel)}</li>`,
+    input.timelineLabel ? `<li><strong style="color:#E2E8F0">Timeline:</strong> ${esc(input.timelineLabel)}</li>` : "",
+    input.domain ? `<li><strong style="color:#E2E8F0">Domain:</strong> ${esc(input.domain)}</li>` : "",
+    input.repoUrl ? `<li><strong style="color:#E2E8F0">Repo:</strong> ${esc(input.repoUrl)}</li>` : "",
+    input.targetDemo ? `<li><strong style="color:#E2E8F0">Target customer:</strong> ${esc(input.targetDemo)}</li>` : "",
+    input.ideaSummary ? `<li><strong style="color:#E2E8F0">Concept:</strong> ${esc(input.ideaSummary)}</li>` : "",
+  ]
+    .filter(Boolean)
+    .join("");
+
+  const competitorBlock =
+    input.competitors && input.competitors.length > 0
+      ? `<div style="margin:18px 0 0">
+          <div style="font-size:12px;text-transform:uppercase;letter-spacing:0.5px;color:#64748B;margin-bottom:8px">Competitors surfaced</div>
+          ${input.competitors
+            .slice(0, 4)
+            .map(
+              (c) => `<div style="padding:10px 12px;background:#070B14;border:1px solid #1E293B;border-radius:8px;margin-bottom:8px">
+                <div style="font-size:14px;font-weight:600;color:#F8FAFC">${
+                  c.url ? `<a href="${esc(c.url)}" style="color:#60A5FA;text-decoration:none">${esc(c.name)} &rarr;</a>` : esc(c.name)
+                }</div>
+                ${c.snippet ? `<div style="margin-top:4px;font-size:12px;line-height:1.5;color:#94A3B8">${esc(c.snippet)}</div>` : ""}
+              </div>`,
+            )
+            .join("")}
+        </div>`
+      : "";
+
+  const body = [
+    heading(`Instant Brief: ${input.projectTitle}`),
+    paragraph("We saved your onboarding brief and captured your goal so you can pick up anytime."),
+    `<table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="margin:0 0 18px">
+      <tr>
+        <td width="50%" style="padding:12px;background:#070B14;border:1px solid #1E293B;border-radius:8px">
+          <span style="display:block;font-size:11px;text-transform:uppercase;letter-spacing:0.5px;color:#64748B;margin-bottom:4px">Confidence</span>
+          <span style="font-size:26px;font-weight:800;color:#F1F5F9">${input.confidence}<span style="font-size:14px;color:#64748B">/100</span></span>
+        </td>
+        <td width="12"></td>
+        <td width="50%" style="padding:12px;background:#070B14;border:1px solid #1E293B;border-radius:8px">
+          <span style="display:block;font-size:11px;text-transform:uppercase;letter-spacing:0.5px;color:#64748B;margin-bottom:4px">Recommendation</span>
+          <span style="font-size:19px;font-weight:700;color:${recColor}">${esc(input.recommendation)}</span>
+        </td>
+      </tr>
+    </table>`,
+    `<div style="margin:0 0 16px;padding:16px;background:#070B14;border:1px solid #1E293B;border-radius:10px">
+      <div style="font-size:14px;line-height:1.6;color:#E2E8F0;margin-bottom:12px">${esc(input.summary)}</div>
+      <div style="font-size:13px;line-height:1.6;color:#94A3B8">
+        <strong style="color:#F8FAFC">Key risk:</strong> ${esc(input.keyRisk)}<br/>
+        <strong style="color:#F8FAFC">Top opportunity:</strong> ${esc(input.topOpportunity)}<br/>
+        <strong style="color:#F8FAFC">Recommended next step:</strong> ${esc(input.nextStep)}
+      </div>
+    </div>`,
+    `<div style="margin:0 0 12px">
+      <div style="font-size:12px;text-transform:uppercase;letter-spacing:0.5px;color:#64748B;margin-bottom:8px">Your captured intake (${esc(input.intakeMode)})</div>
+      <ul style="margin:0;padding-left:18px;font-size:13px;line-height:1.6;color:#94A3B8">${contextLines}</ul>
+    </div>`,
+    competitorBlock,
+    btn("Reopen Your Brief →", onboardingUrl),
+  ].join("");
+
+  return {
+    subject,
+    html: wrapStartupMachine(subject, `${input.recommendation} (${input.confidence}/100) — ${input.nextStep}`, body),
+  };
+}
+
+export function founderIntentAlertEmail(input: {
+  leadEmail: string;
+  source: string;
+  intentLabel: string;
+  timelineLabel?: string | null;
+  intakeMode?: string | null;
+  projectTitle?: string | null;
+  ideaSummary?: string | null;
+  domain?: string | null;
+  repoUrl?: string | null;
+  targetDemo?: string | null;
+  recommendation?: string | null;
+  confidence?: number | null;
+  utmSource?: string | null;
+  utmCampaign?: string | null;
+  referrer?: string | null;
+  userEmailStatus: string;
+}) {
+  const subject = `[Startup Machine Lead] ${input.leadEmail} — ${input.intentLabel}`;
+  const rows = [
+    ["Lead Email", input.leadEmail],
+    ["Surface / Source", input.source],
+    ["Intent Goal", input.intentLabel],
+    ["Timeline", input.timelineLabel || "Not specified"],
+    ["Intake Mode", input.intakeMode || "landing"],
+    ["Project / Title", input.projectTitle || "—"],
+    ["Domain", input.domain || "—"],
+    ["Repo", input.repoUrl || "—"],
+    ["Target Customer", input.targetDemo || "—"],
+    ["Idea Summary", input.ideaSummary || "—"],
+    ["Brief Verdict", input.recommendation ? `${input.recommendation} (${input.confidence ?? "—"}/100)` : "—"],
+    ["UTM Source / Campaign", [input.utmSource, input.utmCampaign].filter(Boolean).join(" / ") || "Direct"],
+    ["Referrer", input.referrer || "Direct"],
+    ["User Email Status", input.userEmailStatus],
+  ];
+
+  const tableRows = rows
+    .map(
+      ([label, val]) =>
+        `<tr><td style="padding:8px 10px;border-bottom:1px solid #1E293B;color:#94A3B8;font-size:12px;width:160px;vertical-align:top">${esc(label)}</td><td style="padding:8px 10px;border-bottom:1px solid #1E293B;color:#F8FAFC;font-size:13px">${esc(val)}</td></tr>`,
+    )
+    .join("");
+
+  const body = [
+    heading("New Startup Machine Lead Captured"),
+    paragraph("A visitor completed the Startup Machine onboarding / brief capture funnel."),
+    `<table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="background:#070B14;border:1px solid #1E293B;border-radius:10px">${tableRows}</table>`,
+  ].join("");
+
+  return {
+    subject,
+    html: wrapStartupMachine(subject, `${input.leadEmail}: ${input.intentLabel}`, body),
+  };
+}

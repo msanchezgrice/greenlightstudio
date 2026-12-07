@@ -1,8 +1,11 @@
 import type { Metadata } from "next";
+import { Suspense } from "react";
 import { ClerkProvider } from "@clerk/nextjs";
 import { Analytics } from "@vercel/analytics/react";
 import { SpeedInsights } from "@vercel/speed-insights/next";
 import "./globals.css";
+import { AnalyticsBootstrap } from "@/components/analytics/analytics-bootstrap";
+import { MetaPixel } from "@/components/analytics/meta-pixel";
 import { PostHogIdentity } from "@/components/posthog-identity";
 import { GoogleAnalytics } from "@/components/google-analytics";
 
@@ -86,9 +89,13 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
 
   if (!publishableKey) {
     return (
-      <html lang="en">
+      <html lang="en" suppressHydrationWarning>
         <head>{head}</head>
         <body>
+          <Suspense fallback={null}>
+            <AnalyticsBootstrap />
+          </Suspense>
+          <MetaPixel />
           {children}
           <GoogleAnalytics />
           <Analytics />
@@ -100,9 +107,13 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
 
   return (
     <ClerkProvider publishableKey={publishableKey}>
-      <html lang="en">
+      <html lang="en" suppressHydrationWarning>
         <head>{head}</head>
         <body>
+          <Suspense fallback={null}>
+            <AnalyticsBootstrap />
+          </Suspense>
+          <MetaPixel />
           <PostHogIdentity />
           {children}
           <GoogleAnalytics />

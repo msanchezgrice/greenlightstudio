@@ -69,3 +69,37 @@ test("onboarding new session clears persisted wizard state", async ({ page }) =>
   await expect(page.getByRole("heading", { name: "Start with what you already have" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Ready to launch?" })).toHaveCount(0);
 });
+
+test("onboarding captures intent and submits brief email via /api/waitlist", async ({ page }) => {
+  const capturedPayloads: Array<Record<string, unknown>> = [];
+  await page.route("**/api/waitlist", async (route) => {
+    capturedPayloads.push(route.request().postDataJSON() as Record<string, unknown>);
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        ok: true,
+        email_status: "sent",
+        contact_synced: true,
+        founder_notified: false,
+      }),
+    });
+  });
+
+  await page.goto("/onboarding?new=1");
+  await page.getByPlaceholder("AI workflow copilot for boutique agencies that turns client requests into scoped tasks, timelines, and margin-aware estimates.").fill(
+    "Automated compliance evidence vault for Series A SaaS startups answering weekly vendor questionnaires.",
+  );
+  await page.getByTestId("intent-option-founder_brief").click();
+  await page.getByRole("button", { name: "Generate Instant Brief →" }).click();
+
+  await expect(page.getByRole("heading", { name: "Your Instant Founder Brief" })).toBeVisible();
+  await page.getByTestId("timeline-option-ready_now").click();
+  await page.getByTestId("waitlist-email-input").fill("founder@example.com");
+  await page.getByTestId("waitlist-submit").click();
+
+  await expect(page.getByText("Sent! Check your inbox for your tailored founder brief.")).toBeVisible();
+  expect(capturedPayloads[0]?.email).toBe("founder@example.com");
+  expect(capturedPayloads[0]?.intent_goal).toBe("founder_brief");
+  expect(capturedPayloads[0]?.timeline).toBe("ready_now");
+});

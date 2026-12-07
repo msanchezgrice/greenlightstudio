@@ -586,6 +586,80 @@ Rules:
   return competitors;
 }
 
+function getNormalizedGeminiKey() {
+  const raw = process.env.GEMINI_API_KEY;
+  if (!raw) return null;
+  let value = raw.trim();
+  if (
+    (value.startsWith("\"") && value.endsWith("\"")) ||
+    (value.startsWith("'") && value.endsWith("'"))
+  ) {
+    value = value.slice(1, -1);
+  }
+  value = value.replace(/\\r/g, "").replace(/\\n/g, "").replace(/\r/g, "").replace(/\n/g, "").trim();
+  return value || null;
+}
+
+async function findCompetitorsWithGemini(input: {
+  query: string;
+  domain: string | null;
+  title: string | null;
+  description: string | null;
+}) {
+  const apiKey = getNormalizedGeminiKey();
+  if (!apiKey) return [];
+
+  const prompt = `Identify 3 to 5 direct real-world competitors or closest alternatives for this product.
+
+Domain: ${input.domain ?? "unknown"}
+Title: ${input.title ?? "unknown"}
+Description: ${input.description ?? "unknown"}
+Context query: ${input.query}
+
+Return valid JSON only:
+{"competitors":[{"name":"","url":"https://...","snippet":"one-sentence positioning & why it competes"}]}`;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8500);
+  try {
+    const response = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal: controller.signal,
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: prompt }] }],
+          generationConfig: {
+            responseMimeType: "application/json",
+            maxOutputTokens: 600,
+          },
+        }),
+      },
+    );
+    if (!response.ok) {
+      throw new Error(`Gemini competitor lookup HTTP ${response.status}`);
+    }
+    const body = (await response.json()) as {
+      candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+    };
+    const text = body.candidates?.[0]?.content?.parts?.map((p) => p.text ?? "").join("") ?? "";
+    const parsed = extractJsonObject(text) as { competitors?: Array<{ name?: string; url?: string; snippet?: string }> } | null;
+    const competitors: Array<{ name: string; url?: string; snippet?: string }> = [];
+    for (const entry of (parsed?.competitors ?? []).slice(0, 5)) {
+      const candidate = competitorSchema.safeParse({
+        name: entry.name ?? "",
+        url: entry.url,
+        snippet: entry.snippet,
+      });
+      if (candidate.success) competitors.push(candidate.data);
+    }
+    return competitors;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function scanGitHub(repoUrl: string): Promise<RepoSummary> {
   const parsed = parseGitHubRepo(repoUrl);
   if (!parsed) throw new Error("Invalid GitHub repository URL");
@@ -794,7 +868,19 @@ export async function scanDomain(input: ScanInput): Promise<ScanResult> {
         description: meta?.desc ?? null,
       });
     } catch (error) {
-      console.error("[scanner] LLM competitor lookup failed:", error);
+      console.error("[scanner] Anthropic competitor lookup failed:", error);
+    }
+  }
+  if (competitorsFound.length === 0) {
+    try {
+      competitorsFound = await findCompetitorsWithGemini({
+        query: competitorQuery,
+        domain,
+        title: meta?.title ?? null,
+        description: meta?.desc ?? null,
+      });
+    } catch (error) {
+      console.error("[scanner] Gemini competitor lookup failed:", error);
       if (!errors.some((entry) => entry.includes("Competitor scan failed"))) {
         errors.push("Competitor scan failed: temporary discovery issue");
       }
