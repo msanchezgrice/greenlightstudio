@@ -1,15 +1,25 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { trackClientEvent } from "@/lib/client-analytics";
+import { buildAnalyticsRequestContext, trackClientEvent } from "@/lib/client-analytics";
 import { useSearchParams } from "next/navigation";
 import { onboardingSchema, scanResultSchema, type ScanResult } from "@/types/domain";
 import { createBrowserSupabase } from "@/lib/supabase-browser";
 import { humanizeTaskDescription } from "@/lib/phases";
 import {
+  ONBOARDING_INTENT_OPTIONS,
+  ONBOARDING_TIMELINE_OPTIONS,
+  defaultIntentForIntakeMode,
+  getIntentLabel,
+  getTimelineLabel,
+  type OnboardingIntentGoal,
+  type OnboardingTimeline,
+} from "@/lib/onboarding-intent";
+import {
   buildPreviewBrief,
   previewRecommendationHeadline,
   previewRecommendationLabel,
+  type PreviewBrief,
 } from "@/lib/onboarding-preview";
 import { WaitlistForm } from "@/components/waitlist-form";
 
@@ -62,6 +72,12 @@ const defaultForm = {
   target_demo: "",
   demo_url: "",
   repo_url: "",
+  intent_goal: "validate_idea" as OnboardingIntentGoal,
+  intent_customized: false,
+  timeline: "this_week" as OnboardingTimeline,
+  captured_email: null as string | null,
+  captured_email_status: null as string | null,
+  ai_brief: null as PreviewBrief | null,
   uploaded_files: [] as UploadMeta[],
   runtime_mode: "shared" as "shared" | "attached",
   permissions: {
@@ -240,8 +256,10 @@ export function OnboardingWizard({ authEnabled, initialSignedIn }: OnboardingWiz
   const searchParams = useSearchParams();
   const restoredRef = useRef(false);
   const scanNonce = useRef(0);
+  const briefNonce = useRef(0);
   const [step, setStep] = useState<Step>("import");
   const [busy, setBusy] = useState(false);
+  const [briefLoading, setBriefLoading] = useState(false);
   const [projectId, setProjectId] = useState<string | null>(null);
   const [projectIds, setProjectIds] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -267,6 +285,8 @@ export function OnboardingWizard({ authEnabled, initialSignedIn }: OnboardingWiz
   useEffect(() => {
     try {
       if (resetRequested) {
+        briefNonce.current += 1;
+        setBriefLoading(false);
         removeStorage(wizardStorageKey, window.localStorage);
         removeStorage(wizardSessionStorageKey, window.sessionStorage);
         setStep("import");
@@ -418,7 +438,7 @@ export function OnboardingWizard({ authEnabled, initialSignedIn }: OnboardingWiz
   const additionalDomains = parsedDomains.slice(1);
   const hasScannableInput = Boolean(primaryDomain || form.repo_url.trim());
 
-  const previewBrief = useMemo(
+  const deterministicBrief = useMemo(
     () =>
       buildPreviewBrief({
         primaryDomain,
@@ -429,12 +449,14 @@ export function OnboardingWizard({ authEnabled, initialSignedIn }: OnboardingWiz
         mission: form.mission,
         targetDemo: form.target_demo,
         repoUrl: form.repo_url,
+        intentGoal: form.intent_goal,
         scanResults: form.scan_results,
       }),
     [
       additionalDomains,
       form.app_description,
       form.idea_description,
+      form.intent_goal,
       form.mission,
       form.repo_url,
       form.scan_results,
@@ -443,6 +465,8 @@ export function OnboardingWizard({ authEnabled, initialSignedIn }: OnboardingWiz
       primaryDomain,
     ],
   );
+
+  const previewBrief = form.ai_brief ?? deterministicBrief;
 
   useEffect(() => {
     if (!launchPolling || !projectId || !launchStartedAt || !isSignedIn) return;
@@ -748,6 +772,62 @@ export function OnboardingWizard({ authEnabled, initialSignedIn }: OnboardingWiz
     }
   }
 
+  async function synthesizeAiBrief(
+    overrides?: Partial<FormState> & { scanResultsOverride?: ScanResult | null },
+  ): Promise<PreviewBrief | null> {
+    const nonce = ++briefNonce.current;
+    setBriefLoading(true);
+    try {
+      const ctx = buildAnalyticsRequestContext();
+      const targetForm = { ...form, ...(overrides ?? {}) };
+      const scanRes =
+        overrides && "scanResultsOverride" in overrides
+          ? overrides.scanResultsOverride ?? null
+          : targetForm.scan_results;
+
+      const domains = parseDomains(targetForm.domain);
+      const res = await fetch("/api/onboarding/brief", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          intake_mode: inferIntakeMode(targetForm),
+          intent_goal: targetForm.intent_goal,
+          domain: domains[0] || null,
+          additional_domains: domains.slice(1),
+          repo_url: targetForm.repo_url.trim() ? normalizeRepo(targetForm.repo_url) : null,
+          idea_description: targetForm.idea_description,
+          app_description: targetForm.app_description,
+          value_prop: targetForm.value_prop,
+          mission: targetForm.mission,
+          target_demo: targetForm.target_demo,
+          scan_results: scanRes,
+          analytics_distinct_id: ctx.analytics_distinct_id,
+        }),
+      });
+      if (!res.ok) return null;
+      const json = (await parseResponseJson(res)) as { ok?: boolean; brief?: PreviewBrief } | null;
+      if (nonce !== briefNonce.current) return null;
+      if (json?.ok && json.brief) {
+        setForm((prev) => ({ ...prev, ai_brief: json.brief ?? null }));
+        trackClientEvent("onboarding_brief_viewed", {
+          intake_mode: inferIntakeMode(targetForm),
+          intent_goal: targetForm.intent_goal,
+          recommendation: previewRecommendationLabel(json.brief.recommendation),
+          confidence: json.brief.confidence,
+          ai_powered: Boolean(json.brief.aiGenerated),
+        });
+        return json.brief;
+      }
+      return null;
+    } catch {
+      return null;
+    } finally {
+      if (nonce === briefNonce.current) {
+        setBriefLoading(false);
+      }
+    }
+  }
+
   async function runScan() {
     if (!ensureScanIsValid()) return;
 
@@ -755,14 +835,17 @@ export function OnboardingWizard({ authEnabled, initialSignedIn }: OnboardingWiz
     const repoUrl = normalizeRepo(form.repo_url);
     trackClientEvent("onboarding_preview_requested", {
       intake_mode: intakeMode,
+      intent_goal: form.intent_goal,
       has_domain: Boolean(domain),
       has_repo: Boolean(repoUrl),
       signed_in: isSignedIn,
     });
 
     if (!domain && !repoUrl) {
-      setForm((prev) => seedStrategicContextFromIdea(prev));
+      const seeded = seedStrategicContextFromIdea({ ...form, ai_brief: null });
+      setForm(seeded);
       setStep("results");
+      void synthesizeAiBrief(seeded);
       return;
     }
 
@@ -799,17 +882,18 @@ export function OnboardingWizard({ authEnabled, initialSignedIn }: OnboardingWiz
 
       const parsed = scanResultSchema.parse(json);
       setCacheHit(Boolean(json.cache_hit));
-      setForm((prev) => {
-        const inferredDescription = parsed.meta?.desc?.trim() ?? "";
-        return {
-          ...prev,
-          scan_results: parsed,
-          app_description: prev.app_description.trim() ? prev.app_description : inferredDescription,
-          idea_description: prev.idea_description.trim() ? prev.idea_description : inferredDescription,
-        };
-      });
+      const inferredDescription = parsed.meta?.desc?.trim() ?? "";
+      const nextForm: FormState = {
+        ...form,
+        scan_results: parsed,
+        ai_brief: null,
+        app_description: form.app_description.trim() ? form.app_description : inferredDescription,
+        idea_description: form.idea_description.trim() ? form.idea_description : inferredDescription,
+      };
+      setForm(nextForm);
       trackClientEvent("onboarding_scan_completed", {
         intake_mode: intakeMode,
+        intent_goal: form.intent_goal,
         cache_hit: Boolean(json.cache_hit),
         domain_status: parsed.dns ?? "none",
         competitors_found: parsed.competitors_found.length,
@@ -821,13 +905,19 @@ export function OnboardingWizard({ authEnabled, initialSignedIn }: OnboardingWiz
         Boolean(parsed.repo_summary && !parsed.repo_summary.error) ||
         parsed.competitors_found.length > 0;
 
-      setStep(parsed.error && !hasUsableData ? "error" : "results");
+      if (parsed.error && !hasUsableData) {
+        setStep("error");
+      } else {
+        setStep("results");
+        void synthesizeAiBrief({ ...nextForm, scanResultsOverride: parsed });
+      }
     } catch (err) {
       if (nonce !== scanNonce.current) return;
       setError(err instanceof Error ? err.message : "Scan failed");
       setStep("error");
       trackClientEvent("onboarding_scan_failed", {
         intake_mode: intakeMode,
+        intent_goal: form.intent_goal,
         has_domain: Boolean(domain),
         has_repo: Boolean(repoUrl),
       });
@@ -959,18 +1049,46 @@ export function OnboardingWizard({ authEnabled, initialSignedIn }: OnboardingWiz
 
   function chooseIntakeMode(nextMode: IntakeMode) {
     setIntakeMode(nextMode);
+    setForm((prev) => ({
+      ...prev,
+      ai_brief: null,
+      intent_goal: prev.intent_customized ? prev.intent_goal : defaultIntentForIntakeMode(nextMode),
+    }));
     if (nextMode !== "idea") {
       setAdvancedOpen(true);
     }
     trackClientEvent("onboarding_path_selected", { intake_mode: nextMode });
   }
 
+  function chooseIntentGoal(nextGoal: OnboardingIntentGoal) {
+    setForm((prev) => ({
+      ...prev,
+      intent_goal: nextGoal,
+      intent_customized: true,
+      ai_brief: null,
+    }));
+    trackClientEvent("onboarding_intent_selected", {
+      intent_goal: nextGoal,
+      intake_mode: intakeMode,
+    });
+  }
+
+  function chooseTimeline(nextTimeline: OnboardingTimeline) {
+    setForm((prev) => ({ ...prev, timeline: nextTimeline }));
+    trackClientEvent("onboarding_timeline_selected", {
+      timeline: nextTimeline,
+      intent_goal: form.intent_goal,
+    });
+  }
+
   function skipToPreview() {
     if (!ensureDomainRepoShapeIsValid()) return;
-    setForm((prev) => seedStrategicContextFromIdea(prev));
+    const seeded = seedStrategicContextFromIdea({ ...form, ai_brief: null });
+    setForm(seeded);
     setStep("results");
     trackClientEvent("onboarding_scan_skipped", {
       intake_mode: intakeMode,
+      intent_goal: form.intent_goal,
       has_domain: Boolean(primaryDomain),
       has_repo: Boolean(form.repo_url.trim()),
     });
@@ -987,16 +1105,37 @@ export function OnboardingWizard({ authEnabled, initialSignedIn }: OnboardingWiz
       confidence: previewBrief.confidence,
       evidence: previewBrief.evidenceLabel,
       intake_mode: intakeMode,
+      intent_goal: form.intent_goal,
+      timeline: form.timeline,
+      domain: primaryDomain || null,
+      repo_url: form.repo_url.trim() ? normalizeRepo(form.repo_url) : null,
+      idea_description: (form.app_description || form.idea_description).trim().slice(0, 500) || null,
+      target_demo: form.target_demo.trim().slice(0, 300) || null,
+      brief_summary: previewBrief.summary,
+      key_risk: previewBrief.keyRisk,
+      top_opportunity: previewBrief.topOpportunity,
+      next_step: previewBrief.nextStep,
+      competitors: previewBrief.competitorSnapshot,
       has_domain: Boolean(primaryDomain),
       has_repo: Boolean(form.repo_url.trim()),
     }),
     [
+      form.app_description,
+      form.idea_description,
+      form.intent_goal,
       form.repo_url,
+      form.target_demo,
+      form.timeline,
       intakeMode,
+      previewBrief.competitorSnapshot,
       previewBrief.confidence,
       previewBrief.evidenceLabel,
+      previewBrief.keyRisk,
+      previewBrief.nextStep,
       previewBrief.recommendation,
+      previewBrief.summary,
       previewBrief.title,
+      previewBrief.topOpportunity,
       primaryDomain,
     ],
   );
@@ -1098,6 +1237,32 @@ export function OnboardingWizard({ authEnabled, initialSignedIn }: OnboardingWiz
               <p className="field-note">We only inspect repository metadata and structure during the preview flow.</p>
             </>
           )}
+
+          <div className="intent-section">
+            <label className="field-label">What are you trying to get done?</label>
+            <div className="intent-grid" role="group" aria-label="Onboarding goal">
+              {ONBOARDING_INTENT_OPTIONS.map((option) => (
+                <button
+                  key={option.id}
+                  type="button"
+                  className={`intent-pill ${form.intent_goal === option.id ? "active" : ""}`}
+                  onClick={() => chooseIntentGoal(option.id)}
+                  data-testid={`intent-option-${option.id}`}
+                >
+                  <span className="intent-pill-title">{option.label}</span>
+                  <span className="intent-pill-detail">{option.detail}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <label className="field-label">Target Customer (optional)</label>
+          <input
+            className="mock-input"
+            placeholder="e.g. Independent dog groomers or lean B2B security teams"
+            value={form.target_demo}
+            onChange={(event) => setForm((prev) => ({ ...prev, target_demo: event.target.value }))}
+          />
 
           <button
             type="button"
@@ -1271,7 +1436,10 @@ export function OnboardingWizard({ authEnabled, initialSignedIn }: OnboardingWiz
           <div className="preview-brief-card">
             <div className="preview-brief-top">
               <div>
-                <div className="preview-brief-eyebrow">{previewBrief.evidenceLabel}</div>
+                <div className="preview-brief-eyebrow">
+                  {previewBrief.evidenceLabel}
+                  {briefLoading ? " · Tailoring with AI…" : previewBrief.aiGenerated ? " · AI-tailored" : ""}
+                </div>
                 <h3>{previewRecommendationHeadline(previewBrief.recommendation)}</h3>
                 <p>{previewBrief.summary}</p>
               </div>
@@ -1328,18 +1496,47 @@ export function OnboardingWizard({ authEnabled, initialSignedIn }: OnboardingWiz
           </div>
 
           {!isSignedIn && (
-            <div className="preview-capture-box">
+            <div className={`preview-capture-box ${form.captured_email ? "captured" : ""}`}>
               <div>
-                <div className="preview-capture-title">Want this preview in your inbox?</div>
+                <div className="preview-capture-title">
+                  {form.captured_email ? "Brief & intent saved" : "Email this brief & lock in your goal"}
+                </div>
                 <p className="field-note" style={{ margin: "4px 0 0" }}>
-                  Email the preview to yourself now, then sign in later when you want to save and launch.
+                  {form.captured_email
+                    ? `Captured for ${form.captured_email}. Update your timeline or send to another inbox below.`
+                    : "Get this tailored brief sent to your inbox and prioritize your project—no account required."}
                 </p>
+                <div className="intent-capture-meta">
+                  <span className="intent-tag">Goal: {getIntentLabel(form.intent_goal)}</span>
+                </div>
+                <div className="timeline-row" role="group" aria-label="Project timeline">
+                  {ONBOARDING_TIMELINE_OPTIONS.map((option) => (
+                    <button
+                      key={option.id}
+                      type="button"
+                      className={`timeline-chip ${form.timeline === option.id ? "active" : ""}`}
+                      onClick={() => chooseTimeline(option.id)}
+                      data-testid={`timeline-option-${option.id}`}
+                    >
+                      {option.label}
+                    </button>
+                  ))}
+                </div>
               </div>
               <WaitlistForm
                 source="onboarding_preview"
-                buttonLabel="Email This Preview"
-                successMessage="Saved. We logged your preview request."
+                intentGoal={form.intent_goal}
+                timeline={form.timeline}
+                buttonLabel="Email My Brief & Save Intent"
+                successMessage="Sent! Check your inbox for your tailored founder brief."
                 metadata={previewCaptureMetadata}
+                onSubmitted={(submittedEmail, res) => {
+                  setForm((prev) => ({
+                    ...prev,
+                    captured_email: submittedEmail,
+                    captured_email_status: res?.email_status ?? "sent",
+                  }));
+                }}
               />
             </div>
           )}
@@ -1607,85 +1804,140 @@ export function OnboardingWizard({ authEnabled, initialSignedIn }: OnboardingWiz
           </div>
 
           <button type="button" className="confirm-row interactive" onClick={() => setStep("import")}>
+            <span className="confirm-label">Primary Goal</span>
+            <span className="confirm-value green">{getIntentLabel(form.intent_goal)}</span>
+          </button>
+          <button type="button" className="confirm-row interactive" onClick={() => setStep("results")}>
+            <span className="confirm-label">Timeline</span>
+            <span className="confirm-value">{getTimelineLabel(form.timeline) ?? "Validating this week"}</span>
+          </button>
+          <button type="button" className="confirm-row interactive" onClick={() => setStep("import")}>
             <span className="confirm-label">Project Seed</span>
             <span className="confirm-value">{summary.projectSeed.slice(0, 75)}{summary.projectSeed.length > 75 ? "…" : ""}</span>
           </button>
-          <button type="button" className="confirm-row interactive" onClick={() => setStep("results")}>
-            <span className="confirm-label">App Description</span>
-            <span className="confirm-value">{summary.appDescription || "Not provided"}</span>
-          </button>
-          <button type="button" className="confirm-row interactive" onClick={() => setStep("results")}>
-            <span className="confirm-label">Value Proposition</span>
-            <span className="confirm-value">{summary.valueProp || "Not provided"}</span>
-          </button>
-          <button type="button" className="confirm-row interactive" onClick={() => setStep("results")}>
-            <span className="confirm-label">Mission</span>
-            <span className="confirm-value">{summary.mission || "Not provided"}</span>
-          </button>
-          <button type="button" className="confirm-row interactive" onClick={() => setStep("results")}>
-            <span className="confirm-label">Target Demo</span>
-            <span className="confirm-value">{summary.targetDemo || "Not provided"}</span>
-          </button>
-          <button type="button" className="confirm-row interactive" onClick={() => setStep("results")}>
-            <span className="confirm-label">Demo URL</span>
-            <span className="confirm-value blue">{summary.demoUrl || "Not provided"}</span>
-          </button>
-          <button type="button" className="confirm-row interactive" onClick={() => setStep("import")}>
-            <span className="confirm-label">Domain</span>
-            <span className={`confirm-value ${domainStatus === "live" ? "green" : domainStatus === "parked" ? "yellow" : ""}`}>
-              {summary.domainStatus}
-            </span>
-          </button>
-          <button type="button" className="confirm-row interactive" onClick={() => setStep("import")}>
-            <span className="confirm-label">Repository</span>
-            <span className="confirm-value blue">{summary.repoDisplay}</span>
-          </button>
-          <button type="button" className="confirm-row interactive" onClick={() => setStep("results")}>
-            <span className="confirm-label">Tech Stack</span>
-            <span className="confirm-value">{summary.tech}</span>
-          </button>
-          <button type="button" className="confirm-row interactive" onClick={() => setStep("results")}>
-            <span className="confirm-label">Competitors Found</span>
-            <span className="confirm-value yellow">
-              {summary.competitors.length ? `${summary.competitors.length} (${summary.competitors.join(", ")})` : "0"}
-            </span>
-          </button>
+          {summary.appDescription && (
+            <button type="button" className="confirm-row interactive" onClick={() => setStep("results")}>
+              <span className="confirm-label">App Description</span>
+              <span className="confirm-value">{summary.appDescription}</span>
+            </button>
+          )}
+          {summary.valueProp && (
+            <button type="button" className="confirm-row interactive" onClick={() => setStep("results")}>
+              <span className="confirm-label">Value Proposition</span>
+              <span className="confirm-value">{summary.valueProp}</span>
+            </button>
+          )}
+          {summary.mission && (
+            <button type="button" className="confirm-row interactive" onClick={() => setStep("results")}>
+              <span className="confirm-label">Mission</span>
+              <span className="confirm-value">{summary.mission}</span>
+            </button>
+          )}
+          {summary.targetDemo && (
+            <button type="button" className="confirm-row interactive" onClick={() => setStep("results")}>
+              <span className="confirm-label">Target Demo</span>
+              <span className="confirm-value">{summary.targetDemo}</span>
+            </button>
+          )}
+          {summary.demoUrl && (
+            <button type="button" className="confirm-row interactive" onClick={() => setStep("results")}>
+              <span className="confirm-label">Demo URL</span>
+              <span className="confirm-value blue">{summary.demoUrl}</span>
+            </button>
+          )}
+          {primaryDomain && (
+            <button type="button" className="confirm-row interactive" onClick={() => setStep("import")}>
+              <span className="confirm-label">Domain</span>
+              <span className={`confirm-value ${domainStatus === "live" ? "green" : domainStatus === "parked" ? "yellow" : ""}`}>
+                {summary.domainStatus}
+              </span>
+            </button>
+          )}
+          {summary.repoDisplay !== "None" && (
+            <button type="button" className="confirm-row interactive" onClick={() => setStep("import")}>
+              <span className="confirm-label">Repository</span>
+              <span className="confirm-value blue">{summary.repoDisplay}</span>
+            </button>
+          )}
+          {summary.tech !== "Unknown" && (
+            <button type="button" className="confirm-row interactive" onClick={() => setStep("results")}>
+              <span className="confirm-label">Tech Stack</span>
+              <span className="confirm-value">{summary.tech}</span>
+            </button>
+          )}
+          {summary.competitors.length > 0 && (
+            <button type="button" className="confirm-row interactive" onClick={() => setStep("results")}>
+              <span className="confirm-label">Competitors Found</span>
+              <span className="confirm-value yellow">
+                {`${summary.competitors.length} (${summary.competitors.join(", ")})`}
+              </span>
+            </button>
+          )}
 
           <div className="next-box">
             <div className="next-box-title">What happens next</div>
             <div className="next-box-text">
-              Your CEO agent begins Phase 0 immediately: competitor research, market sizing, and pitch deck synthesis.
+              {isSignedIn
+                ? "Your CEO agent begins Phase 0 immediately: competitor research, market sizing, and pitch deck synthesis."
+                : "Lock in your email below to receive this brief and get prioritized for full autonomous Phase 0 execution."}
               {parsedDomains.length > 1 ? ` We will create ${parsedDomains.length} projects (one per domain).` : ""}
-              {" Night shift runs autonomously by default and sends daily updates."}
             </div>
           </div>
 
           {!isSignedIn && (
-            <div className="warning-state" style={{ marginTop: 12 }}>
-              <p className="warning-text">
-                {authEnabled
-                  ? "Create an account to save and launch this project. Existing users can sign in instead."
-                  : "Saving and launching are disabled in this environment because auth is not configured."}
-              </p>
-              {authEnabled && (
-                <div className="button-row" style={{ marginTop: 8 }}>
-                  <a
-                    href={signUpHref}
-                    className="mock-btn primary"
-                    onClick={() => trackClientEvent("onboarding_signup_clicked", { placement: "confirm" })}
-                  >
-                    Create account to save & launch
-                  </a>
-                  <a
-                    href={signInHref}
-                    className="mock-btn secondary"
-                    onClick={() => trackClientEvent("onboarding_signin_clicked", { placement: "confirm" })}
-                  >
-                    I already have an account
-                  </a>
+            <>
+              <div className={`preview-capture-box ${form.captured_email ? "captured" : ""}`} style={{ marginTop: 14 }}>
+                <div className="preview-capture-title">
+                  {form.captured_email ? `Brief & intent locked in for ${form.captured_email}` : "Save your brief & priority intent"}
                 </div>
-              )}
-            </div>
+                <p className="field-note" style={{ margin: "4px 0 0" }}>
+                  {form.captured_email
+                    ? "Want to send a copy to a cofounder or update your email? Submit below."
+                    : "Enter your email to get this brief in your inbox and join early access for full Phase 0 runs."}
+                </p>
+                <WaitlistForm
+                  source="onboarding_intent"
+                  intentGoal={form.intent_goal}
+                  timeline={form.timeline}
+                  buttonLabel={form.captured_email ? "Send Another Copy" : "Email Brief & Lock In Intent"}
+                  successMessage="Sent! Check your inbox for your founder brief."
+                  metadata={previewCaptureMetadata}
+                  onSubmitted={(submittedEmail, res) => {
+                    setForm((prev) => ({
+                      ...prev,
+                      captured_email: submittedEmail,
+                      captured_email_status: res?.email_status ?? "sent",
+                    }));
+                  }}
+                />
+              </div>
+
+              <div className="warning-state" style={{ marginTop: 12 }}>
+                <p className="warning-text">
+                  {authEnabled
+                    ? "Already invited or have a workspace? Sign in to run full autonomous Phase 0."
+                    : "Saving to a workspace is disabled in this environment because auth is not configured."}
+                </p>
+                {authEnabled && (
+                  <div className="button-row" style={{ marginTop: 8 }}>
+                    <a
+                      href={signUpHref}
+                      className="mock-btn secondary"
+                      onClick={() => trackClientEvent("onboarding_signup_clicked", { placement: "confirm" })}
+                    >
+                      Create workspace account
+                    </a>
+                    <a
+                      href={signInHref}
+                      className="mock-btn secondary"
+                      onClick={() => trackClientEvent("onboarding_signin_clicked", { placement: "confirm" })}
+                    >
+                      Sign in
+                    </a>
+                  </div>
+                )}
+              </div>
+            </>
           )}
 
           {launchProgress.length > 0 && (

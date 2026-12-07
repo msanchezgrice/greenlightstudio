@@ -6335,3 +6335,121 @@ a {
   outline: 2px solid #38bdf8;
   outline-offset: 2px;
 }
+
+/* Onboarding Intent & Funnel Capture */
+.intent-section {
+  margin: 16px 0 14px;
+}
+
+.intent-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.intent-pill {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  text-align: left;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--card2);
+  color: var(--text);
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.intent-pill:hover {
+  border-color: rgb(34 197 94 / 32%);
+}
+
+.intent-pill.active {
+  border-color: rgb(34 197 94 / 55%);
+  background: linear-gradient(180deg, rgb(34 197 94 / 12%), rgb(15 23 42 / 85%));
+}
+
+.intent-pill-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--heading);
+}
+
+.intent-pill-detail {
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--text2);
+}
+
+.timeline-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 10px 0 4px;
+}
+
+.timeline-chip {
+  padding: 6px 11px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--card2);
+  color: var(--text2);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.timeline-chip.active {
+  border-color: rgb(6 182 212 / 55%);
+  background: rgb(6 182 212 / 14%);
+  color: #cffafe;
+}
+
+.intent-capture-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.intent-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid rgb(34 197 94 / 28%);
+  background: rgb(34 197 94 / 10%);
+  color: #86efac;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.preview-capture-box.captured {
+  border-color: rgb(34 197 94 / 35%);
+  background: rgb(34 197 94 / 8%);
+}
+
+@media (max-width: 768px) {
+  .intent-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .onboard-header {
+    padding: 14px 16px;
+    flex-wrap: wrap;
+  }
+
+  .header-note {
+    margin-left: 0;
+    width: 100%;
+  }
+
+  .wizard-shell {
+    padding: 0 14px;
+    margin: 16px auto;
+  }
+}

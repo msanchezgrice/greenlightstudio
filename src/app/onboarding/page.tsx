@@ -75,7 +75,7 @@ export default async function OnboardingPage() {
             {userId
               ? "Signed in. Save and launch whenever you're ready."
               : authEnabled
-                ? "No account required to preview. Sign in only when you want to save and launch."
+                ? "No account required. Get your instant brief and save it straight to your inbox."
                 : "Preview mode only in this environment."}
           </span>
         </header>

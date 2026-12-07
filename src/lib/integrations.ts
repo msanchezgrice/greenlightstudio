@@ -1,11 +1,10 @@
 import { withRetry } from "@/lib/retry";
+import { capturePosthogServerEvent } from "@/lib/analytics/posthog-server";
+import { recordEmailDelivery, type EmailDeliveryTrackingInput } from "@/lib/email-delivery";
 import { getProjectEmailIdentity, resolveIntegration } from "@/lib/project-integrations";
 
-function requireRuntimeEnv(name: string) {
-  const rawValue = process.env[name];
-  if (!rawValue) {
-    throw new Error(`Missing required environment variable: ${name}`);
-  }
+function normalizeEnvSecret(rawValue: string | undefined): string | null {
+  if (!rawValue) return null;
   let value = rawValue.trim();
   if (
     (value.startsWith("\"") && value.endsWith("\"")) ||
@@ -13,11 +12,33 @@ function requireRuntimeEnv(name: string) {
   ) {
     value = value.slice(1, -1);
   }
-  value = value.replace(/\\r/g, "").replace(/\\n/g, "").trim();
+  value = value.replace(/\\r/g, "").replace(/\\n/g, "").replace(/\r/g, "").replace(/\n/g, "").trim();
+  return value || null;
+}
+
+function requireRuntimeEnv(name: string) {
+  const value = normalizeEnvSecret(process.env[name]);
   if (!value) {
-    throw new Error(`Environment variable is empty after normalization: ${name}`);
+    throw new Error(`Missing required environment variable: ${name}`);
   }
   return value;
+}
+
+export function formatResendFromAddress(rawFrom: string | null | undefined, brandName = "Startup Machine"): string {
+  const normalized = normalizeEnvSecret(rawFrom ?? undefined) || "onboarding@resend.dev";
+  if (normalized.includes("<") && normalized.includes(">")) {
+    return normalized;
+  }
+  return `${brandName} <${normalized}>`;
+}
+
+export function isResendSandboxError(message: string): boolean {
+  const lower = message.toLowerCase();
+  return (
+    lower.includes("you can only send testing emails to your own email address") ||
+    lower.includes("domain is not verified") ||
+    lower.includes("verify a domain at resend.com/domains")
+  );
 }
 
 async function fetchWithTimeout(
@@ -63,16 +84,23 @@ export async function triggerVercelDeployHook(payload: Record<string, unknown>, 
   return { ok: true, configSource: resolved.source };
 }
 
-export async function sendResendEmail(input: { to: string; subject: string; html: string; projectId?: string; replyTo?: string | null }) {
+export async function sendResendEmail(input: {
+  to: string;
+  subject: string;
+  html: string;
+  projectId?: string;
+  replyTo?: string | null;
+  tracking?: EmailDeliveryTrackingInput | null;
+}) {
   const resolved = await getConfig(input.projectId, "resend");
   const apiKey =
-    (resolved.config.api_key as string | undefined)?.trim() ||
+    normalizeEnvSecret(resolved.config.api_key as string | undefined) ||
     requireRuntimeEnv("RESEND_API_KEY");
-  const from =
-    (resolved.config.from_email as string | undefined)?.trim() ||
-    process.env.RESEND_FROM_EMAIL?.trim() ||
-    process.env.RESEND_FALLBACK_FROM_EMAIL?.trim() ||
-    "Startup Machine <onboarding@resend.dev>";
+  const from = formatResendFromAddress(
+    (resolved.config.from_email as string | undefined) ||
+      process.env.RESEND_FROM_EMAIL ||
+      process.env.RESEND_FALLBACK_FROM_EMAIL,
+  );
 
   const identity = input.projectId ? await getProjectEmailIdentity(input.projectId).catch(() => null) : null;
   const replyTo = input.replyTo?.trim() || identity?.reply_address || undefined;
@@ -96,13 +124,73 @@ export async function sendResendEmail(input: { to: string; subject: string; html
 
   const json = (await res.json().catch(() => null)) as { id?: string; message?: string } | null;
   if (!res.ok) {
-    throw new Error(json?.message ?? `Resend request failed (HTTP ${res.status})`);
+    const errMsg = json?.message ?? `Resend request failed (HTTP ${res.status})`;
+    if (input.tracking) {
+      await recordEmailDelivery({
+        tracking: {
+          ...input.tracking,
+          projectId: input.tracking.projectId ?? input.projectId ?? null,
+          payload: {
+            ...(input.tracking.payload ?? {}),
+            error: errMsg,
+            from,
+          },
+        },
+        recipientEmail: input.to,
+        subject: input.subject,
+        provider: "resend",
+        providerMessageId: null,
+        status: "failed",
+        sentAt: null,
+      }).catch(() => null);
+    }
+    throw new Error(errMsg);
   }
   if (!json?.id) {
     throw new Error("Resend did not return a message id");
   }
 
-  return { id: json.id, configSource: resolved.source, replyTo: replyTo ?? null };
+  if (input.tracking) {
+    const delivery = await recordEmailDelivery({
+      tracking: {
+        ...input.tracking,
+        projectId: input.tracking.projectId ?? input.projectId ?? null,
+      },
+      recipientEmail: input.to,
+      subject: input.subject,
+      provider: "resend",
+      providerMessageId: json.id,
+      status: "sent",
+      sentAt: new Date().toISOString(),
+    }).catch(() => null);
+
+    await capturePosthogServerEvent({
+      event: "email_sent",
+      distinctId:
+        (typeof input.tracking.payload?.analytics_distinct_id === "string"
+          ? input.tracking.payload.analytics_distinct_id
+          : null) ??
+        delivery?.clerk_user_id ??
+        input.to.trim().toLowerCase(),
+      properties: {
+        project_id: delivery?.project_id ?? input.tracking.projectId ?? null,
+        user_id: delivery?.user_id ?? input.tracking.userId ?? null,
+        clerk_user_id: delivery?.clerk_user_id ?? input.tracking.clerkUserId ?? null,
+        delivery_kind: delivery?.delivery_kind ?? input.tracking.deliveryKind,
+        lifecycle_campaign_key: delivery?.campaign_key ?? input.tracking.campaignKey,
+        email_provider: "resend",
+        provider_message_id: json.id,
+        from_address: from,
+        recipient_email: input.to.trim().toLowerCase(),
+        cohort_source: delivery?.cohort_source ?? input.tracking.cohortSource ?? "unknown",
+        cohort_medium: delivery?.cohort_medium ?? input.tracking.cohortMedium ?? "unknown",
+        cohort_campaign: delivery?.cohort_campaign ?? input.tracking.cohortCampaign ?? "unknown",
+        cohort_paid_source: delivery?.cohort_paid_source ?? input.tracking.cohortPaidSource ?? "unknown",
+      },
+    }).catch(() => {});
+  }
+
+  return { id: json.id, configSource: resolved.source, replyTo: replyTo ?? null, from };
 }
 
 export async function createMetaCampaign(input: {
