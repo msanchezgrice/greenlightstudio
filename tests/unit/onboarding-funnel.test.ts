@@ -10,6 +10,7 @@ const mockUpsert = vi.fn();
 const mockUpdateEq = vi.fn();
 const mockMaybeSingle = vi.fn();
 const mockEmailDeliveriesSingle = vi.fn();
+const mockEmailDeliveriesUpdateSingle = vi.fn();
 
 vi.mock("@/lib/supabase", () => ({
   createServiceSupabase: () => ({
@@ -29,8 +30,12 @@ vi.mock("@/lib/supabase", () => ({
       }
       if (table === "email_deliveries") {
         return {
-          upsert: () => ({ select: () => ({ single: mockEmailDeliveriesSingle }) }),
           insert: () => ({ select: () => ({ single: mockEmailDeliveriesSingle }) }),
+          update: () => ({
+            eq: () => ({
+              eq: () => ({ select: () => ({ single: mockEmailDeliveriesUpdateSingle }) }),
+            }),
+          }),
         };
       }
       return {
@@ -281,5 +286,59 @@ describe("POST /api/waitlist intent + Resend + PostHog pipeline", () => {
     expect(posthogEvents).toContain("lead_capture_completed");
     expect(posthogEvents).toContain("onboarding_intent_captured");
     expect(posthogEvents).toContain("lead_email_queued_domain_verification");
+  });
+
+  it("inserts email_deliveries rows and falls back to update on 23505 duplicate provider_message_id", async () => {
+    mockEmailDeliveriesUpdateSingle.mockReset().mockResolvedValue({
+      data: {
+        id: "deliv-updated",
+        project_id: null,
+        user_id: null,
+        clerk_user_id: null,
+        delivery_kind: "funnel_lead",
+        campaign_key: "sample_brief_delivery",
+        recipient_email: "founder@example.com",
+        subject: "Your Sample Founder Brief",
+        provider: "resend",
+        provider_message_id: "msg-dup-1",
+        status: "sent",
+        email_source: "lifecycle_email",
+        email_medium: "email",
+        email_campaign: "sample_brief_delivery",
+        cohort_source: "direct",
+        cohort_medium: "none",
+        cohort_campaign: "sample",
+        cohort_paid_source: "unknown",
+      },
+      error: null,
+    });
+
+    const { recordEmailDelivery } = await import("@/lib/email-delivery");
+
+    const inserted = await recordEmailDelivery({
+      tracking: { deliveryKind: "funnel_lead", campaignKey: "sample_brief_delivery" },
+      recipientEmail: "Founder@Example.com ",
+      subject: "Your Sample Founder Brief",
+      provider: "resend",
+      providerMessageId: "msg-fresh-1",
+      status: "sent",
+    });
+    expect(inserted.id).toBe("deliv-1");
+
+    mockEmailDeliveriesSingle.mockResolvedValueOnce({
+      data: null,
+      error: { code: "23505", message: "duplicate key value violates unique constraint" },
+    });
+
+    const updated = await recordEmailDelivery({
+      tracking: { deliveryKind: "funnel_lead", campaignKey: "sample_brief_delivery" },
+      recipientEmail: "founder@example.com",
+      subject: "Your Sample Founder Brief",
+      provider: "resend",
+      providerMessageId: "msg-dup-1",
+      status: "sent",
+    });
+    expect(updated.id).toBe("deliv-updated");
+    expect(mockEmailDeliveriesUpdateSingle).toHaveBeenCalledTimes(1);
   });
 });
