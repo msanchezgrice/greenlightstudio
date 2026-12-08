@@ -134,18 +134,6 @@ export async function recordEmailDelivery(input: {
   const selectCols =
     "id,project_id,user_id,clerk_user_id,delivery_kind,campaign_key,recipient_email,subject,provider,provider_message_id,status,email_source,email_medium,email_campaign,cohort_source,cohort_medium,cohort_campaign,cohort_paid_source";
 
-  if (row.provider_message_id) {
-    const { data, error } = await withRetry(() =>
-      db
-        .from("email_deliveries")
-        .upsert(row, { onConflict: "provider,provider_message_id" })
-        .select(selectCols)
-        .single(),
-    );
-    if (error) throw new Error(error.message);
-    return data as EmailDeliveryRow;
-  }
-
   const { data, error } = await withRetry(() =>
     db
       .from("email_deliveries")
@@ -153,8 +141,26 @@ export async function recordEmailDelivery(input: {
       .select(selectCols)
       .single(),
   );
-  if (error) throw new Error(error.message);
-  return data as EmailDeliveryRow;
+  if (!error) return data as EmailDeliveryRow;
+
+  if (row.provider_message_id && error.code === "23505") {
+    // `email_deliveries_provider_message_uidx` is a partial unique index
+    // (`WHERE provider_message_id IS NOT NULL`), so PostgREST `upsert`
+    // fails with `42P10`; fall back to updating on unique-violation instead.
+    const { data: updated, error: updateError } = await withRetry(() =>
+      db
+        .from("email_deliveries")
+        .update(row)
+        .eq("provider", row.provider)
+        .eq("provider_message_id", row.provider_message_id)
+        .select(selectCols)
+        .single(),
+    );
+    if (updateError) throw new Error(updateError.message);
+    return updated as EmailDeliveryRow;
+  }
+
+  throw new Error(error.message);
 }
 
 export async function getEmailDeliveryByProviderMessageId(provider: string, providerMessageId: string) {

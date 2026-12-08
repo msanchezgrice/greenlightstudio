@@ -142,7 +142,10 @@ export async function sendResendEmail(input: {
         providerMessageId: null,
         status: "failed",
         sentAt: null,
-      }).catch(() => null);
+      }).catch((err) => {
+        console.error("[integrations] Failed to record failed email delivery:", err);
+        return null;
+      });
     }
     throw new Error(errMsg);
   }
@@ -162,7 +165,10 @@ export async function sendResendEmail(input: {
       providerMessageId: json.id,
       status: "sent",
       sentAt: new Date().toISOString(),
-    }).catch(() => null);
+    }).catch((err) => {
+      console.error("[integrations] Failed to record sent email delivery:", err);
+      return null;
+    });
 
     await capturePosthogServerEvent({
       event: "email_sent",
