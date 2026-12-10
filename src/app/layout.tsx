@@ -52,7 +52,7 @@ const structuredData = [
     name: "Startup Machine",
     url: "https://startupmachine.ai",
     logo: "https://startupmachine.ai/og-image.png",
-    email: "msanchezgrice@gmail.com",
+    email: "support@startupmachine.ai",
   },
   {
     "@context": "https://schema.org",
@@ -105,8 +105,27 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
     );
   }
 
+  const clerkLocalization = {
+    signIn: {
+      start: {
+        title: "Sign in to Startup Machine",
+        titleCombined: "Continue to Startup Machine",
+        subtitle: "Welcome back! Sign in to continue to Startup Machine.",
+        subtitleCombined: "Welcome back! Sign in to continue to Startup Machine.",
+      },
+    },
+    signUp: {
+      start: {
+        title: "Create your Startup Machine account",
+        titleCombined: "Create your Startup Machine account",
+        subtitle: "Get started with Startup Machine.",
+        subtitleCombined: "Get started with Startup Machine.",
+      },
+    },
+  };
+
   return (
-    <ClerkProvider publishableKey={publishableKey}>
+    <ClerkProvider publishableKey={publishableKey} localization={clerkLocalization}>
       <html lang="en" suppressHydrationWarning>
         <head>{head}</head>
         <body>

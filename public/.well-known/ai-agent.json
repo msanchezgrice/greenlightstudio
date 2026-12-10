@@ -2,7 +2,7 @@
   "name": "Startup Machine",
   "description": "AI startup builder that turns a one-line idea, a domain, or a repo into a decision-ready founder brief with market sizing, competitor analysis, MVP scope, and a go/no-go recommendation.",
   "url": "https://startupmachine.ai",
-  "contact": "msanchezgrice@gmail.com",
+  "contact": "support@startupmachine.ai",
   "docs": [
     "https://startupmachine.ai/llms.txt",
     "https://startupmachine.ai/agents.md"

@@ -15,7 +15,12 @@ export default function SignInPage() {
       }}
     >
       {authEnabled ? (
-        <SignIn fallbackRedirectUrl="/onboarding" signUpUrl="/sign-up" />
+        <div style={{ display: "grid", gap: 16, justifyItems: "center", padding: 24 }}>
+          <Link href="/" style={{ color: "#f8fafc", fontWeight: 700, fontSize: 18, textDecoration: "none", letterSpacing: "-0.02em" }}>
+            Startup Machine
+          </Link>
+          <SignIn fallbackRedirectUrl="/onboarding" signUpUrl="/sign-up" />
+        </div>
       ) : (
         <div
           style={{
