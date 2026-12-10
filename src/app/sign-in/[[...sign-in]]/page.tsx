@@ -8,6 +8,11 @@ export default function SignInPage() {
     <div
       style={{
         minHeight: "100vh",
+        width: "100%",
+        maxWidth: "100vw",
+        overflowX: "hidden",
+        boxSizing: "border-box",
+        padding: "16px 12px",
         display: "flex",
         alignItems: "center",
         justifyContent: "center",
@@ -15,11 +20,20 @@ export default function SignInPage() {
       }}
     >
       {authEnabled ? (
-        <div style={{ display: "grid", gap: 16, justifyItems: "center", padding: 24 }}>
+        <div style={{ width: "100%", maxWidth: "100%", display: "flex", flexDirection: "column", alignItems: "center", gap: 16, boxSizing: "border-box" }}>
           <Link href="/" style={{ color: "#f8fafc", fontWeight: 700, fontSize: 18, textDecoration: "none", letterSpacing: "-0.02em" }}>
             Startup Machine
           </Link>
-          <SignIn fallbackRedirectUrl="/onboarding" signUpUrl="/sign-up" />
+          <SignIn
+            fallbackRedirectUrl="/onboarding"
+            signUpUrl="/sign-up"
+            appearance={{
+              elements: {
+                rootBox: { width: "100%", maxWidth: "400px" },
+                cardBox: { width: "100%", maxWidth: "100%" },
+              },
+            }}
+          />
         </div>
       ) : (
         <div
